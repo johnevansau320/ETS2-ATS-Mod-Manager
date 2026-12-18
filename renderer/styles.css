@@ -75,3 +75,11 @@ dialog li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space
 .menu button.danger { color: var(--warn); }
 .menu button.danger:hover { background: rgba(255, 90, 80, .14); }
 .menu .menu-note { padding: 6px 10px; font-size: 12px; color: var(--dim); max-width: 260px; }
+
+/* order check */
+.tag.OVR { background: #5c4310; color: #ffd08a; } .tag.NOEFF { background: #6b2a20; color: #ffc4b2; }
+.tag.MOVE { background: #1d3f66; color: #a9d1ff; } .tag.LOCK { background: #3a3f47; color: #c5ccd6; }
+.tag .moveup { margin-left: 4px; padding: 0 4px; line-height: 14px; font-size: 10.5px; background: #2a5a8f; color: #e3f0ff; border-color: #3f74ad; }
+#problems.warn { color: #a9d1ff; border-color: #3f74ad; }
+#problems.on { background: #3f74ad; color: #0b1622; border-color: #3f74ad; }
+body.picking #activeList .mod { cursor: crosshair; }

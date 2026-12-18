@@ -8,8 +8,11 @@ const state = {
   selA: new Set(), selV: new Set(), lastA: null, lastV: null,
   undo: [], redo: [],
   onlyBad: false, gameVersion: null,
+  findings: null,           // order check results by mod id; null = not checked since the mods were loaded
+  onlyProblems: false, rules: [], pickRuleFor: null, checkToken: 0,
 };
 const isBad = (id) => state.mods.get(id)?.compatInfo?.status === 'bad';
+const isProblem = (id) => OrderUtil.isProblem(state.findings?.[id]);
 
 const key = (a) => a.map((m) => m.id).join('\n');
 const dirty = () => key(state.active) !== state.saved;
@@ -22,6 +25,8 @@ async function loadGame() {
   const [profiles, mods, gv] = await Promise.all([api.profiles(state.game), api.mods(state.game), api.gameVersion(state.game)]);
   state.profiles = profiles; state.gameVersion = gv;
   state.mods = new Map(mods.map((m) => [m.id, m]));
+  state.rules = await api.orderRules(state.game);
+  resetCheck();
   const sel = $('#profile');
   sel.innerHTML = profiles.length
     ? profiles.map((p, i) => `<option value="${i}">${esc(p.name)} — ${esc(p.source)}</option>`).join('')
@@ -38,6 +43,7 @@ async function loadProfile(i) {
     state.active = r.active.slice().reverse();   // file order is bottom-up
     state.saved = key(state.active);
     state.undo = []; state.redo = []; state.selA.clear(); state.selV.clear();
+    resetCheck();
     render();
     status(`${p.name}: ${state.active.length} active, ${state.mods.size} installed.`);
   } catch (e) { state.active = []; render(); status(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), true); }
@@ -47,7 +53,7 @@ async function loadProfile(i) {
 function commit(next) {
   state.undo.push(state.active); state.redo = [];
   if (state.undo.length > 100) state.undo.shift();
-  state.active = next; render();
+  state.active = next; render(); recheckSoon();
 }
 function activate(ids, at) {
   const have = new Set(state.active.map((m) => m.id));
@@ -73,8 +79,42 @@ function moveSelected(mode) {
   for (const i of order) [a[i], a[i + d]] = [a[i + d], a[i]];
   commit(a);
 }
-function undo() { if (state.undo.length) { state.redo.push(state.active); state.active = state.undo.pop(); render(); } }
-function redo() { if (state.redo.length) { state.undo.push(state.active); state.active = state.redo.pop(); render(); } }
+function undo() { if (state.undo.length) { state.redo.push(state.active); state.active = state.undo.pop(); render(); recheckSoon(); } }
+function redo() { if (state.redo.length) { state.undo.push(state.active); state.active = state.redo.pop(); render(); recheckSoon(); } }
+
+// ---------- order check ----------
+function resetCheck() { state.findings = null; state.onlyProblems = false; state.checkToken++; state.pickRuleFor = null; }
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function checkSummary(s) {
+  return `Checked ${plural(s.checked, 'mod', 'mods')}: ${s.noEffect} ${s.noEffect === 1 ? 'has' : 'have'} no effect, `
+    + `${s.outOfPlace} probably out of position, ${s.unreadable} can't be checked.`;
+}
+async function runCheck() {
+  const token = ++state.checkToken;
+  api.onCheckProgress((p) => { if (token === state.checkToken && p.done < p.total) status(`Reading mod ${p.done + 1} of ${p.total}…`); });
+  try {
+    const r = await api.checkOrder(state.game, state.active.map((m) => m.id));
+    if (token !== state.checkToken) return;                // the order or profile changed meanwhile
+    state.findings = r.findings; render(); status(checkSummary(r.summary));
+  } catch (e) { if (token === state.checkToken) status(`Check failed: ${e.message}`, true); }
+}
+let recheckTimer = null;
+function recheckSoon() {
+  if (state.findings === null) return;                     // never checked: nothing to keep up to date
+  clearTimeout(recheckTimer); recheckTimer = setTimeout(runCheck, 150);
+}
+async function addRule(above, below) {
+  const rules = state.rules.filter(([a, b]) => !((a === above && b === below) || (a === below && b === above)));
+  state.rules = await api.setOrderRules(state.game, [...rules, [above, below]]);
+  const nm = (id) => state.mods.get(id)?.name || id;
+  status(`Rule saved: keep ${nm(above)} above ${nm(below)}.`);
+  if (state.findings !== null) runCheck();
+}
+async function removeRule(above, below) {
+  state.rules = await api.setOrderRules(state.game, state.rules.filter(([a, b]) => !(a === above && b === below)));
+  status('Rule removed.');
+  if (state.findings !== null) runCheck();
+}
 
 // ---------- rendering ----------
 function modRow(m, opts) {
@@ -86,8 +126,9 @@ function modRow(m, opts) {
   const bad = info?.compatInfo?.status === 'bad';
   const tag = (missing ? '<span class="tag MISSING">MISSING</span>' : `${bad ? `<span class="tag BAD" title="${esc(info.compatInfo.note)}">INCOMPATIBLE</span>` : ''}<span class="tag ${info.source}" title="${esc(info.compatInfo?.note || '')}">${info.source === 'STEAM' ? 'WORKSHOP' : 'FILE'}</span>`)
     + `<button class="find ${bad || missing ? 'show' : ''}" title="Find an updated version">⟳</button>`;
+  const order = opts.active && state.findings ? OrderUtil.tagsHtml(state.findings[m.id], esc) : '';
   const pos = opts.active ? `<div class="pos">${opts.n}</div>` : '';
-  return `<li class="mod ${missing ? 'missing' : ''} ${opts.cls || ''}" draggable="true" data-id="${esc(m.id)}" title="${esc(m.id)}">${pos}<div class="ico" ${icon}>${icon ? '' : '▣'}</div><div class="info"><div class="title">${esc(name)}</div><div class="sub">${esc(sub)}</div></div><div class="right">${tag}</div></li>`;
+  return `<li class="mod ${missing ? 'missing' : ''} ${opts.cls || ''}" draggable="true" data-id="${esc(m.id)}" title="${esc(m.id)}">${pos}<div class="ico" ${icon}>${icon ? '' : '▣'}</div><div class="info"><div class="title">${esc(name)}</div><div class="sub">${esc(sub)}</div></div><div class="right">${order}${tag}</div></li>`;
 }
 
 function render() {
@@ -95,7 +136,7 @@ function render() {
   const activeIds = new Set(state.active.map((m) => m.id));
   const nm = (m) => (state.mods.get(m.id)?.name || m.name || m.id);
 
-  const act = state.active.map((m, i) => ({ m, n: i + 1 })).filter(({ m }) => (!aq || (nm(m) + m.id).toLowerCase().includes(aq)) && (!state.onlyBad || isBad(m.id)));
+  const act = state.active.map((m, i) => ({ m, n: i + 1 })).filter(({ m }) => (!aq || (nm(m) + m.id).toLowerCase().includes(aq)) && (!state.onlyBad || isBad(m.id)) && (!state.onlyProblems || isProblem(m.id)));
   $('#activeList').innerHTML = act.length
     ? act.map(({ m, n }) => modRow(m, { active: true, n, cls: state.selA.has(m.id) ? 'sel' : '' })).join('')
     : `<li class="empty">${state.active.length ? 'No matches' : 'No active mods'}</li>`;
@@ -112,6 +153,10 @@ function render() {
   const badActive = state.active.filter((m) => isBad(m.id)).length;
   const bb = $('#incompat');
   bb.textContent = `⚠ ${badActive}`; bb.classList.toggle('warn', badActive > 0); bb.classList.toggle('on', state.onlyBad);
+  const pb = $('#problems'), probs = state.active.filter((m) => isProblem(m.id)).length;
+  pb.hidden = state.findings === null; pb.textContent = `⚑ ${probs}`;
+  pb.classList.toggle('warn', probs > 0); pb.classList.toggle('on', state.onlyProblems);
+  document.body.classList.toggle('picking', !!state.pickRuleFor);
   $('#ver').textContent = state.gameVersion ? `game ${state.gameVersion}` : '';
   const d = dirty();
   $('#dirty').hidden = !d; $('#save').disabled = !d || !state.profile;
@@ -150,7 +195,11 @@ function openFindMenu(btn) {
   menu.onclick = (e) => { const k = e.target.dataset.kind; if (k) { api.findUpdate(k, state.game, mod); menu.hidden = true; } };
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('.find')) $('#findMenu').hidden = true; $('#ctxMenu').hidden = true; });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#ctxMenu').hidden = true; $('#findMenu').hidden = true; } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  $('#ctxMenu').hidden = true; $('#findMenu').hidden = true;
+  if (state.pickRuleFor) { state.pickRuleFor = null; render(); status('Rule cancelled.'); }
+});
 window.addEventListener('blur', () => { $('#ctxMenu').hidden = true; });
 
 // Right-click menu on a mod: the clicked mod, or the whole selection when the clicked mod is part of it.
@@ -167,6 +216,10 @@ function openContextMenu(e, which) {
   const items = [];
   if (which === 'A') items.push(['remove', ids.length === 1 ? 'Remove from load order' : `Remove ${ids.length} from load order`]);
   else if (ids.some((id) => !state.active.some((m) => m.id === id))) items.push(['add', ids.length === 1 ? 'Add to load order' : `Add ${ids.length} to load order`]);
+  if (which === 'A' && ids.length === 1) {
+    items.push(['keepabove', 'Keep above…']);
+    for (const [a, b] of state.rules) if (a === ids[0]) items.push([`unrule:${b}`, `Remove rule: keep above ${state.mods.get(b)?.name || b}`]);
+  }
   if (one?.file) items.push(['reveal', 'Show in folder']);
   if (one?.workshopId) items.push(['page', 'Open Workshop page (unsubscribe there)']);
   if (files.length) items.push(['delete', files.length === 1 ? 'Delete mod file…' : `Delete ${files.length} mod files…`, 'danger']);
@@ -184,6 +237,8 @@ function openContextMenu(e, which) {
     else if (act === 'reveal') api.reveal(one.file);
     else if (act === 'page') api.findUpdate('page', state.game, { workshopId: one.workshopId, name: one.name });
     else if (act === 'delete') deleteMods(files.map((m) => m.id));
+    else if (act === 'keepabove') { state.pickRuleFor = ids[0]; render(); status(`Click the mod ${state.mods.get(ids[0])?.name || ids[0]} should stay above (Esc cancels).`); }
+    else if (act.startsWith('unrule:')) removeRule(ids[0], act.slice(7));
   };
 }
 
@@ -205,6 +260,14 @@ async function deleteMods(ids) {
 
 function wireList(listEl, which) {
   listEl.addEventListener('click', (e) => {
+    const mv = e.target.closest('.moveup');
+    if (mv) { e.stopPropagation(); return commit(OrderUtil.moveAbove(state.active, mv.closest('.mod').dataset.id, mv.dataset.moveAbove)); }
+    if (state.pickRuleFor) {
+      const li = e.target.closest('.mod'), above = state.pickRuleFor;
+      if (which !== 'A' || !li || li.dataset.id === above) return;
+      state.pickRuleFor = null; render();
+      return addRule(above, li.dataset.id);
+    }
     const f = e.target.closest('.find');
     if (f) { e.stopPropagation(); return openFindMenu(f); }
     clickSelect(e, which);
@@ -255,6 +318,8 @@ $('#top').onclick = () => moveSelected('top'); $('#bottom').onclick = () => move
 $('#removeSel').onclick = () => deactivate([...state.selA]);
 $('#addAll').onclick = () => activate(state.shownAvail, 0);
 $('#incompat').onclick = () => { state.onlyBad = !state.onlyBad; render(); };
+$('#problems').onclick = () => { state.onlyProblems = !state.onlyProblems; render(); };
+$('#check').onclick = () => { status('Checking load order…'); runCheck(); };
 $('#undo').onclick = undo; $('#redo').onclick = redo;
 $('#reload').onclick = () => (dirty() && !confirm('Discard unsaved changes?')) || loadGame();
 $('#profile').onchange = (e) => (dirty() && !confirm('Discard unsaved changes?') ? (e.target.value = state.profiles.indexOf(state.profile)) : loadProfile(+e.target.value));
@@ -268,6 +333,7 @@ async function showFolders(list) {
 async function rescanMods() {
   const mods = await api.mods(state.game);
   state.mods = new Map(mods.map((m) => [m.id, m]));
+  resetCheck();
   render(); status(`${state.mods.size} mods installed.`);
 }
 $('#folders').onclick = async () => { await showFolders(); $('#foldersDlg').showModal(); };
