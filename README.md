@@ -6,7 +6,9 @@ A compact mod manager for **Euro Truck Simulator 2** and **American Truck Simula
 
 ![Truck Mod Manager](docs/screenshot.png)
 
-**New in 1.2.0:** *Check order* finds mods that override each other, mods that have no effect, and fixes or patches that sit below the mod they change.
+**New in 1.2.0:** *Check order* finds mods that override each other, mods that have no effect, and fixes or patches that sit below the mod they change. Mod names with characters such as ’ or – now show properly.
+
+Want AI help with your load order? See [Truck Mod Manager AI](https://github.com/johnevansau320/ETS2-ATS-Mod-Manager-AI), a separate app that also reads the game log.
 
 ## Features
 
