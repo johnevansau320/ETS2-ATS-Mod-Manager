@@ -6,6 +6,8 @@ A compact mod manager for **Euro Truck Simulator 2** and **American Truck Simula
 
 ![Truck Mod Manager](docs/screenshot.png)
 
+**New in 1.2.0:** *Check order* finds mods that override each other, mods that have no effect, and fixes or patches that sit below the mod they change.
+
 ## Features
 
 * **ETS2 and ATS**, with every profile (local and Steam Cloud) in a drop-down.
@@ -14,6 +16,13 @@ A compact mod manager for **Euro Truck Simulator 2** and **American Truck Simula
 * **Version check**: mods made for an older game version are marked *Incompatible*; the ⚠ button counts the active ones and filters the list to them. The ⟳ button looks for an update (Workshop page, Workshop search or a web search).
 * **Names for every mod**: from the mod's manifest, from what your other profiles saved, or from the Steam Workshop title.
 * **Right-click a mod** to add it to or remove it from the load order, show it in its folder, or **delete** it: local mod files go to the Recycle Bin after you confirm (and leave this profile's load order). Workshop mods are removed by unsubscribing, so the menu opens their Workshop page instead.
+* **Check order** reads the file list of every active mod and tags the load order:
+  * **OVERRIDES**: this mod replaces files of a mod below it (often what you want). Hover to see which mods and files.
+  * **NO EFFECT**: every file of this mod is replaced by mods above it, so it changes nothing in the game.
+  * **MOVE?**: a fix, patch, compatibility or `zz` mod sits below a mod it changes, or one of your own rules is broken. The **↑** button on the tag moves it straight above that mod (Undo puts it back).
+  * **CAN'T CHECK**: the mod's file names are hidden on purpose (locked mods), so it can't be compared.
+
+  Right-click a mod and choose **Keep above…**, then click another mod, to make your own rule. The ⚑ button filters the list to mods with problems. Nothing moves unless you click, and nothing is saved until *Save load order*. Results update as you reorder. The first check reads every active mod; after that, unchanged mods are remembered. The check compares files with the same path: two mods that change the same truck from differently named files are not detected.
 * **Extra mod folders** (*Folders…*) for mods kept outside the game's own mod folder.
 * **Safe saving**: *Save load order* writes the profile's active-mod list only and makes a backup of `profile.sii` first. *Backup* saves a copy wherever you choose.
 * **Launch** starts the game through Steam.
@@ -28,7 +37,7 @@ The installer isn't code-signed, so Windows SmartScreen may say *Windows protect
 
 1. Close the game (it rewrites the profile when it exits).
 2. Choose **ETS2** or **ATS** and your profile.
-3. Add, remove and reorder mods, then click **Save load order**.
+3. Add, remove and reorder mods (click **Check order** to spot conflicts), then click **Save load order**.
 4. Start the game; the Mod Manager in the game shows the new order.
 
 If a profile is saved in the game's binary format, the app says so: set `g_save_format "2"` in the game's `config.cfg`, load the profile in the game once, then try again.
@@ -42,6 +51,7 @@ Needs Node.js 20 or later.
 ```
 npm install
 npm start            # run
+npm test             # unit tests
 npm run installer    # dist\ (portable) and release\ (installer)
 ```
 
