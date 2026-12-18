@@ -30,3 +30,14 @@ test('damaged file is unreadable', () => {
   fs.writeFileSync(p, Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 37) & 255)));
   assert.ok(listFiles(p).unreadable);
 });
+
+test('zip with a duplicate entry name still lists', () => {
+  const zip = new AdmZip();
+  zip.addFile('map/', Buffer.alloc(0));
+  zip.addFile('mbp/', Buffer.alloc(0));
+  zip.addFile('map/a.mbd', Buffer.from('a'));
+  const buf = Buffer.from(zip.toBuffer().toString('latin1').split('mbp/').join('map/'), 'latin1');
+  const p = path.join(tmp(), 'dup.scs');
+  fs.writeFileSync(p, buf);
+  assert.deepEqual(listFiles(p).files, ['map/a.mbd']);
+});
