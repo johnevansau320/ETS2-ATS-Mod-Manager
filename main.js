@@ -4,6 +4,9 @@ const fs = require('fs');
 const { GAMES, findProfiles, scanMods, gameVersion } = require('./lib/scan');
 const { evaluate } = require('./lib/compat');
 const sii = require('./lib/sii');
+const { FileListCache, modFileSet } = require('./lib/modfiles');
+const { checkOrder } = require('./lib/ordercheck');
+const { readRules, writeRules } = require('./lib/settings');
 
 const docs = () => app.getPath('documents');
 
@@ -69,7 +72,50 @@ ipcMain.handle('mods', async (_e, game) => {
     out = out.map((m) => (m.name === m.id && titles[m.workshopId] ? { ...m, name: titles[m.workshopId] } : m));
   }
   const ver = await gameVersion(game, docs());
-  return out.map((m) => ({ ...m, compatInfo: evaluate(m, ver) }));
+  const final = out.map((m) => ({ ...m, compatInfo: evaluate(m, ver) }));
+  lastScan[game] = { mods: new Map(final.map((m) => [m.id, m])), ver };
+  delete fileSets[game];                                   // a rescan may have changed mods: read them again
+  return final;
+});
+
+// ---------- order check ----------
+// File sets are read only when Check order is pressed, kept in memory per game until the next rescan, and their
+// file lists cached on disk (filelists.json) so unchanged mods are not read again in later sessions.
+const lastScan = {};      // game -> { mods: Map(id -> mod), ver }
+const fileSets = {};      // game -> Map(id -> { files } | { unreadable })
+let fileCache = null;
+const cache = () => fileCache || (fileCache = new FileListCache(path.join(app.getPath('userData'), 'filelists.json')));
+let checkQueue = Promise.resolve();
+
+async function runCheck(sender, game, activeIds) {
+  const scan = lastScan[game] || { mods: new Map(), ver: null };
+  const sets = fileSets[game] || (fileSets[game] = new Map());
+  const todo = activeIds.filter((id) => scan.mods.has(id) && !sets.has(id));
+  for (let i = 0; i < todo.length; i++) {
+    const m = scan.mods.get(todo[i]);
+    if (!sender.isDestroyed()) sender.send('check-progress', { done: i, total: todo.length, name: m.name });
+    await new Promise(setImmediate);                       // let IPC and window events through between mods
+    sets.set(m.id, modFileSet(m, scan.ver, cache()));
+  }
+  if (todo.length) {
+    if (!sender.isDestroyed()) sender.send('check-progress', { done: todo.length, total: todo.length });
+    try { cache().save(); } catch { /* cache is only an optimisation */ }
+  }
+  const names = new Map([...scan.mods].map(([id, m]) => [id, m.name]));
+  const { findings, summary } = checkOrder(activeIds, sets, readRules(readSettings(), game), names);
+  return { findings: Object.fromEntries(findings), summary };
+}
+// Checks run one at a time so a re-check during the first read never reads the same mod twice.
+ipcMain.handle('check-order', (e, game, activeIds) => {
+  const run = checkQueue.then(() => runCheck(e.sender, game, activeIds));
+  checkQueue = run.catch(() => {});
+  return run;
+});
+ipcMain.handle('order-rules', (_e, game) => readRules(readSettings(), game));
+ipcMain.handle('set-order-rules', (_e, game, rules) => {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(writeRules(readSettings(), game, rules), null, 2));
+  return readRules(readSettings(), game);
 });
 ipcMain.handle('game-version', (_e, game) => gameVersion(game, docs()));
 
