@@ -92,9 +92,11 @@ function checkSummary(s) {
 async function runCheck() {
   const token = ++state.checkToken;
   api.onCheckProgress((p) => { if (token === state.checkToken && p.done < p.total) status(`Reading mod ${p.done + 1} of ${p.total}…`); });
+  const sent = key(state.active);
   try {
     const r = await api.checkOrder(state.game, state.active.map((m) => m.id));
-    if (token !== state.checkToken) return;                // the order or profile changed meanwhile
+    if (token !== state.checkToken) return;                // a newer check or another profile took over
+    if (key(state.active) !== sent) return runCheck();     // reordered while reading: these results are for the old order
     state.findings = r.findings; render(); status(checkSummary(r.summary));
   } catch (e) { if (token === state.checkToken) status(`Check failed: ${e.message}`, true); }
 }

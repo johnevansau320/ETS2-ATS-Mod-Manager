@@ -41,3 +41,14 @@ test('zip with a duplicate entry name still lists', () => {
   fs.writeFileSync(p, buf);
   assert.deepEqual(listFiles(p).files, ['map/a.mbd']);
 });
+
+test('zip end record pointing past the file is unreadable without allocating', () => {
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(0x50000000, 12); eocd.writeUInt32LE(0, 16);
+  const p = path.join(tmp(), 'trunc.zip');
+  fs.writeFileSync(p, Buffer.concat([Buffer.from('PK\x03\x04junk'), eocd]));
+  const t = Date.now();
+  assert.ok(listFiles(p).unreadable);
+  assert.ok(Date.now() - t < 200, `${Date.now() - t} ms`);
+});

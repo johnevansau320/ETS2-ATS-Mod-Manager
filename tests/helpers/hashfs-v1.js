@@ -3,7 +3,8 @@
 const fs = require('fs'), os = require('os'), path = require('path');
 const { cityHash64 } = require('../../lib/cityhash');
 
-function writeV1(files, { omitRoot = false } = {}) {
+// hidden: extra file entries present in the index but not named in any directory listing (as lockers do).
+function writeV1(files, { omitRoot = false, hidden = {} } = {}) {
   const dirs = new Map([['', new Set()]]);
   for (const p of Object.keys(files)) {
     const parts = p.split('/');
@@ -15,7 +16,7 @@ function writeV1(files, { omitRoot = false } = {}) {
     }
   }
   const entries = [];
-  for (const [p, data] of Object.entries(files)) entries.push({ p, data, dir: false });
+  for (const [p, data] of Object.entries({ ...files, ...hidden })) entries.push({ p, data, dir: false });
   for (const [p, kids] of dirs) if (!(omitRoot && p === '')) entries.push({ p, data: Buffer.from([...kids].join('\n')), dir: true });
   const header = Buffer.alloc(64);
   header.write('SCS#', 0, 'latin1'); header.writeUInt16LE(1, 4); header.write('CITY', 8, 'latin1');

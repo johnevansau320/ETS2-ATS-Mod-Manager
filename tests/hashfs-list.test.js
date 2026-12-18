@@ -25,3 +25,27 @@ test('real archives list and every path resolves', { skip: !process.env.TMM_REAL
     console.log(`# ${r.files ? r.files.length + ' files' : r.unreadable}`);
   }
 });
+
+test('hashfs whose listings hide most entries is unreadable', () => {
+  const hidden = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`map/usa/sec${i}.base`, b]));
+  const f = writeV1({ 'manifest.sii': b, 'mod_icon.jpg': b }, { hidden });
+  assert.match(listFiles(f).unreadable, /hidden/);
+});
+
+test('a few unlisted entries are tolerated', () => {
+  const files = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`def/f${i}.sii`, b]));
+  const f = writeV1(files, { hidden: { 'extra.bin': b } });
+  assert.equal(listFiles(f).files.length, 60);
+});
+
+test('absurd table size in a damaged hashfs header is unreadable without allocating', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const h = Buffer.alloc(64);
+  h.write('SCS#', 0, 'latin1'); h.writeUInt16LE(1, 4); h.write('CITY', 8, 'latin1');
+  h.writeUInt32LE(40_000_000, 12); h.writeUInt32LE(64, 16);
+  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tmm-big-')), 'x.scs');
+  fs.writeFileSync(p, h);
+  const t = Date.now();
+  assert.ok(listFiles(p).unreadable);
+  assert.ok(Date.now() - t < 200, `${Date.now() - t} ms`);
+});

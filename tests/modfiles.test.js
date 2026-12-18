@@ -72,3 +72,9 @@ test('save drops entries for files that no longer exist', () => {
   c.get(p); fs.unlinkSync(p); c.save();
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(d, 'filelists.json'), 'utf8'))), []);
 });
+
+test('a locked version package makes the whole mod unreadable', () => {
+  const { d, mod } = workshopItem();
+  fs.writeFileSync(path.join(d, '161_content.zip'), 'not an archive at all');
+  assert.ok(modFileSet(mod, '1.61.2', newCache(d)).unreadable);
+});
